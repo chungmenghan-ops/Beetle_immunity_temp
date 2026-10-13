@@ -107,6 +107,18 @@ Anova(F_model_po_3, type = 3)
 # model comparison
 anova (F_model_po_full, F_model_po_3, REML = FALSE)
 
+#### Additional model: mediating effect of temperature
+
+## model including body weight
+F_model_po_4 <- lmer(log_po_corrected ~ os_temp + weight + (1 | mother), data = female_po) 
+summary (F_model_po_4)
+Anova(F_model_po_4, type = 3)
+
+## model excluding body weight
+F_model_po_5 <- lmer(log_po_corrected ~ os_temp + (1 | mother), data = female_po) 
+summary (F_model_po_5)
+Anova(F_model_po_5, type = 3)
+
 ```
 ## Figure - Female PO activity 
 ```{r}
@@ -228,6 +240,18 @@ em1 <- emmeans(M_model_po_3, ~ mum_temp * dad_temp)
 
 pairs(em1, adjust = "tukey")
 summary(em1)
+
+#### Additional model: mediating effect of temperature
+
+## model including body weight
+M_model_po_4 <- lmer(log_po_corrected ~ os_temp + weight + (1 | mother), data = male_po)
+summary (M_model_po_4)
+Anova(M_model_po_4, type = 3)
+
+## model excluding body weight
+M_model_po_5 <- lmer(log_po_corrected ~ os_temp + (1 | mother), data = male_po)
+summary (M_model_po_5)
+Anova(M_model_po_5, type = 3)
 ```
 
 ## Figure - Male PO activity 
@@ -314,6 +338,19 @@ male_po%>%
             .groups = "drop") 
 ```
 
+# effect of developmental temperature on body weight in both sexes
+```{r}
+# temperature * sex interaction
+weight_sex <- lmer (log(weight) ~ sex * os_temp + (1|mother), data = po_corrected)
+summary (weight_sex)
+Anova (weight_sex, type = 3)
+
+# temperature + sex main effect
+weight_sex2 <- lmer (log(weight) ~ sex + os_temp + (1|mother), data = po_corrected)
+summary (weight_sex2)
+Anova (weight_sex2, type = 3)
+```
+
 ## Lytic activity
 ```{r}
 ## Read file
@@ -391,6 +428,18 @@ resid_panel(F_model_ly_3)
 
 # model comparison
 anova (F_model_ly_full, F_model_ly_3, REML = FALSE)
+
+#### Additional model: mediating effect of temperature
+
+## model including body weight
+F_model_ly_4 <- lmer(lytic_corrected ~ os_temp + weight + (1 | mother), data = female_ly)
+summary (F_model_ly_4)
+Anova(F_model_ly_4, type = 3)
+
+## model excluding body weight
+F_model_ly_5 <- lmer(lytic_corrected ~ os_temp + (1 | mother), data = female_ly)
+summary (F_model_ly_5)
+Anova(F_model_ly_5, type = 3)
 ```
 ## Figure - femaly lytic
 ```{r}
@@ -468,6 +517,18 @@ resid_panel(M_model_ly_3)
 
 # model comparison
 anova (M_model_ly_full, M_model_ly_3, REML = FALSE)
+
+#### Additional model: mediating effect of temperature
+
+## model including body weight
+M_model_ly_4 <- lmer(lytic_corrected ~ os_temp + weight + (1 | mother), data = male_ly)
+summary (M_model_ly_4)
+Anova(M_model_ly_4, type = 3)
+
+## model excluding body weight
+M_model_ly_5 <- lmer(lytic_corrected ~ os_temp + (1 | mother), data = male_ly)
+summary (M_model_ly_5)
+Anova(M_model_ly_5, type = 3)
 ```
 
 ## Figure - male lytic
@@ -700,7 +761,7 @@ off_temp_ly  +scale_y_continuous(position = "right",breaks=seq(-0.6, 0.6, 0.3),l
 ```
 
 ## Figure - body weight vs immune activity
-
+```{r}
 # Sex colours (kept different from your blue/red temperature colours)
 sex_cols <- c("female" = "red", "male" = "blue")
 
