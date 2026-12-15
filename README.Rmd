@@ -1,75 +1,106 @@
 ---
 title: "README"
-subtitle: "Effects of parental and developmental temperature on offspring immunity"
+subtitle: "Effects of parental and developmental temperature on offspring body size and immunity"
 ---
 
 ## Overview
 
-This repository contains the data and analysis code for the manuscript "Sex differences in
-how elevated temperatures affect immune response" (Fu, Head, Iglesias-Carrasco, MacNamara &
-Chung). The study uses a multigenerational experiment with the seed beetle (*Callosobruchus
+This repository contains the data and analysis code for a study that conducted a multigenerational experiment with the seed beetle (*Callosobruchus
 maculatus*) in which maternal, paternal and offspring developmental temperatures were
-independently manipulated (control = 25°C, coded "C"; elevated = 31°C, coded "H"), and tests
-how these temperatures affect two components of offspring innate immunity: phenoloxidase (PO)
-activity and lytic (antibacterial) activity.
+independently manipulated (control = 25°C, coded "C"; elevated = 31°C, coded "H"). It tests
+how these temperatures affect offspring body size and two components of offspring innate
+immunity: phenoloxidase (PO) activity and lytic (antibacterial) activity.
+
+Body size is analysed as a response in its own right. Each immunity model is also fitted twice,
+once without and once with body weight as a covariate. This is because body size may sit on
+the causal path between temperature and immunity (a mediator), not only act as a nuisance
+covariate. Comparing the two sets of models shows whether temperature effects on
+immunity act directly or indirectly through offspring body size.
 
 All statistics and figures reported in the manuscript are produced by
-`Beetle_analysis_script.Rmd`. That script is kept intentionally minimal (code and short
-in-line comments only); this README holds the fuller explanations, the data dictionary, and a
-map from each script section to the corresponding table/figure in the manuscript.
+`Beetle_analysis_script.Rmd`.
 
 ## Repository contents
 
 | File | Description |
 |---|---|
-| `Beetle_analysis_script.Rmd` | Analysis code: data cleaning, standardisation, mixed models, figures, and effect sizes. |
-| `raw_data.csv` | Raw dataset (n = 1740 individuals sampled; see manuscript Table S1 for sample sizes per treatment combination). |
+| `Beetle_analysis_script.Rmd` | Analysis code: sample sizes, data cleaning, standardisation, mixed models (body weight, PO, lytic), figures, and sex comparisons of effect sizes. |
+| `raw_data.csv` | Raw dataset (n = 1740 individuals sampled: 858 daughters, 882 sons; see manuscript Table S1 for sample sizes per treatment combination). |
 | `README.Rmd` / `README.md` | This file. |
 
 ## Data dictionary (`raw_data.csv`)
 
-One row = one offspring beetle sampled for immune assays. Columns used in the analysis
-script:
+One row = one offspring beetle sampled for immune assays. 
 
 | Column | Meaning |
 |---|---|
-| `Mum_temp`, `Dad_temp` | Rearing temperature of the mother/father ("C" = control/ancestral 25°C, "H" = high/elevated 31°C) |
+| `Mum_temp`, `Dad_temp` | Rearing temperature of the mother/father ("C" = control/ancestral 25°C, "H" = high/elevated 31°C). Relabelled "ancestral"/"high" in the script; figures label them "control"/"high". |
 | `OS_temp` | Offspring (developmental) rearing temperature (same "C"/"H" coding) |
-| `Sex` | Offspring sex ("F"/"M") |
-| `OS_age` | Offspring age at sampling, in days post-eclosion (1, 3, 5 or 7) |
-| `Weight` | Offspring body weight (mg) at collection |
+| `Sex` | Offspring sex ("F"/"M"; relabelled "female"/"male") |
+| `OS_age` | Offspring age at sampling, in days post-eclosion (1, 3, 5 or 7), fitted as an ordered factor |
+| `Weight` | Offspring body weight (mg) at collection. Used log-transformed as the response in the body-size models, and on the raw scale as a covariate in the immunity models that account for body size. |
 | `PO_Activity`, `PO_interplate`, `PO_Plate_ID` | Raw PO activity (OD/min), the matched inter-plate control value, and plate ID (used to standardise PO activity within plate) |
-| `Zone_Area_1/2/3`, `Zone_Clarity`, `Lytic_Interplate`, `Lytic_Plate_ID` | Triplicate raw inhibition-zone measurements, a qualitative clarity score, the inter-plate control, and plate ID for the lytic assay |
-| `Mother` | Maternal family ID, fitted as the random effect (siblings share a mother) |
+| `Zone_Area_1/2/3`, `Lytic_Interplate`, `Lytic_Plate_ID` | Triplicate raw inhibition-zone measurements, the inter-plate control, and plate ID for the lytic assay (`Zone_Area_2` is coerced to numeric when read) |
+| `Mother` | Maternal family ID, fitted as the random intercept (siblings share a mother) |
+
+Other columns (e.g. `IDi`, `ID`, `Box`, `Position`, well/position IDs) are laboratory records and are not
+used in the current models. 
 
 ## Analysis approach
 
-For both PO activity and lytic activity, and for each sex separately (to avoid overfitting;
-see Methods), the script fits linear mixed models (`lme4::lmer`) with maternal, paternal and
-developmental temperature and their interactions as fixed effects, offspring age (ordered
-factor) and body weight as covariates, and mother (family) ID as a random intercept. Lytic
-models additionally include inhibition-zone clarity as a covariate. Each model starts as the
-full three-way-interaction model and is simplified by removing non-significant higher-order
-interactions in turn (Type III Wald chi-square tests via `car::Anova`); the final reduced
-model is compared against the full model with a likelihood-ratio test
-(`anova(..., REML = FALSE)`). Where a significant maternal-by-paternal interaction remains,
-pairwise comparisons use Tukey-adjusted contrasts (`emmeans`).
+### Common model structure
 
-PO activity is standardised (within-plate correction against the inter-plate control) and
-log-transformed before modelling. Lytic activity is standardised the same way but left on the
-raw scale, since raw-scale residuals met the normality/homoscedasticity assumptions (assessed
-via Q-Q plots; see Methods).
+Every response is analysed separately for daughters and sons (to avoid overfitting; see
+Methods) with linear mixed models (`lme4::lmer`, identity link). Each model has these terms:
 
-Effect sizes (Cohen's d, control vs. high developmental temperature) are calculated separately
-for females and males for both responses, and the two sexes' effect sizes are compared with a
-Welch-style t-test, matching the "Sex difference" paragraphs in the manuscript Results.
+- fixed effects: maternal, paternal and offspring (developmental) temperature and all their
+  two- and three-way interactions
+- covariates: offspring age (ordered factor) and, where stated, body weight
+- random intercept: mother (family) ID
 
-## How to run
+Each model starts as the full three-way-interaction model. It is simplified first by removing
+the non-significant three-way interaction, then by removing non-significant two-way
+interactions (Type III Wald chi-square tests via `car::Anova(type = 3)`). For the immunity
+models, the final reduced model is compared against the full model with a likelihood-ratio
+test (`anova(full, final, REML = FALSE)`). Significant interactions retained in a final model
+are followed by Tukey-adjusted pairwise comparisons (`emmeans`).
 
-1. Open the folder containing `Beetle_analysis_script.Rmd` and `raw_data.csv` as the
-   working directory (e.g. via an RStudio Project) before knitting/running the script — it
-   reads `raw_data.csv` using a relative path.
-2. Run the script top to bottom. The first chunk installs any missing packages.
-3. Analyses reported in the manuscript were run in R 4.5.1 (R Core Team) within RStudio
-   2025.05.1. Package versions used are not pinned in the script; when archiving results,
-   record `sessionInfo()` output alongside the script.
+### 1. Body size (log body weight)
+
+Response: `log(weight)`. Covariate: offspring age. In both sexes, the final model keeps the
+maternal × offspring temperature interaction plus a paternal temperature main effect.
+
+The mum × offspring interaction is decomposed with Tukey contrasts in both directions (maternal
+effect within each offspring temperature, and the reverse). Compact letter displays
+(`multcomp::cld`) are given on the back-transformed (response) scale, with "a" = highest mean.
+
+### 2. PO activity
+
+PO activity is standardised by dividing by the inter-plate control on the same plate, then
+log-transformed (`log_po_corrected = log(PO_Activity / PO_interplate)`). Normality is checked
+with a Q-Q plot. Rows with missing PO activity are dropped.
+
+### 3. Lytic activity
+
+For each beetle, the three inhibition-zone areas are averaged. The mean is then divided by the
+inter-plate control on the same plate (`lytic_corrected`). Lytic activity is left on this
+standardised raw scale, since raw-scale residuals met the normality/homoscedasticity
+assumptions (residual panels via `ggResidpanel::resid_panel`; see Methods). Rows with no lytic
+measurement are dropped.
+
+### 4. Sex × treatment interaction models
+
+As an additional test of whether treatment effects differ between the sexes, daughters and
+sons are pooled. Each immunity response is then modelled with all three sex-by-treatment
+two-way interactions.
+
+### 5. Comparing effect sizes between the sexes
+
+The helper function `sex_d_contrast()` calculates Cohen's d (control vs. high) for one
+treatment factor in daughters and in sons (`effectsize::cohens_d`). It then tests whether the
+two d values differ.
+
+## 6. Figures
+
+Figures are violin plots with jittered individual points and mean ± SE error bars, coloured
+blue (control temperature) and red (high temperature). 

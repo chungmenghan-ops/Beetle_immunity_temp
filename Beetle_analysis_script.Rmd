@@ -2,20 +2,17 @@
 
 ```{r}
 packages <- c(
-  "ggplot2", "dplyr", "tidyverse", "readr", "car",
-  "janitor", "skimr", "lme4", "lmerTest", "emmeans",
-  "multcomp", "multcompView", "ggResidpanel"
-)
+  "tidyverse", "car", "janitor", "skimr",
+  "lme4", "lmerTest", "emmeans",
+  "multcomp", "multcompView", "ggResidpanel", "effectsize")
 
-# Install only the ones not already installed
-new_packages <- packages[!(packages %in% installed.packages()[, "Package"])]
-if (length(new_packages)) install.packages(new_packages)
+# Install only what's missing
+missing <- packages[!vapply(packages, requireNamespace, logical(1), quietly = TRUE)]
+if (length(missing)) install.packages(missing)
 
-# Then load them all
-lapply(packages, library, character.only = TRUE)
+# Load quietly
+invisible(lapply(packages, library, character.only = TRUE))
 
-install.packages("remotes")
-remotes::install_github("goodekat/ggResidpanel")
 ```
 
 # count sample size per treatment combination
@@ -28,11 +25,273 @@ raw_data %>%
             .groups = "drop") 
 ```
 
-# PO activity
+# dataset: Body weight
+```{r}
+## Read file
+raw_data <- read.csv("raw_data.csv") %>%
+  clean_names() %>%     
+  mutate(os_temp = factor(os_temp, levels = c("C", "H"), 
+                          labels = c("ancestral", "high")),
+         mum_temp = factor(mum_temp, levels = c("C", "H"),
+                           labels = c("ancestral", "high")),
+         dad_temp = factor(dad_temp, levels = c("C", "H"),
+                           labels = c("ancestral", "high")),
+         sex = factor(sex, levels = c("F", "M"),
+                      labels = c("female", "male")),
+         os_age = factor(os_age, levels = c("1", "3", "5", "7"), 
+                         ordered = TRUE))   # modify offspring age as an ordered factor
+
+# female data
+F_size <- raw_data [raw_data$sex == "female", ]
+F_size <- F_size[rownames(F_size) != "1339", ] ## removing outlier
+
+# male data
+M_size <- raw_data [raw_data$sex == "male", ]
+
+```
+
+# Treatment effect on body weight (daughter)
+```{r}
+
+# Full model: with all possible interactions
+size_female <- lmer(log (weight) ~ mum_temp * dad_temp * os_temp + os_age + (1 | mother), data = F_size) 
+summary (size_female)
+Anova (size_female, type = 3)
+
+# Reduced model: excluding the non-significant three-way interaction
+size_female_2 <- lmer(log(weight) ~ mum_temp*dad_temp + mum_temp*os_temp + dad_temp*os_temp + os_age + (1 | mother), data = F_size) 
+summary (size_female_2)
+Anova (size_female_2, type = 3)
+
+# Final model: excluding the non-significant two-way interactions
+size_female_3 <- lmer(log(weight) ~ mum_temp * os_temp + dad_temp + os_age + (1 | mother), data = F_size) 
+summary (size_female_3)
+Anova (size_female_3, type = 3)
+
+# pairwise analysis, given an interaction between mom * offspring temperature
+em0 <- emmeans(size_female_3, ~ mum_temp | os_temp)
+pairs(em0, adjust = "tukey")
+
+em1 <- emmeans(size_female_3, ~ os_temp | mum_temp)
+pairs(em1, adjust = "tukey")
+
+em2 <- emmeans(size_female_3, ~ mum_temp*os_temp)
+cld_em2 <- cld(em2,
+               adjust  = "tukey",
+               Letters = letters,
+               reversed = TRUE,     # "a" = highest mean
+               type    = "response")  # back-transform from log(weight)
+cld_em2
+```
+## Figure - body weight (daughters)
+```{r}
+###################
+## Paternal temp ##
+###################
+
+F_size_fig <- ggplot(F_size, aes(x = dad_temp, y = log(weight))) +
+  geom_violin(colour = "black",
+              alpha = 0.6,
+              width = 0.5) +
+  geom_jitter(aes(colour = dad_temp),
+              width = 0.1,
+              alpha = 0.02,
+              size = 1.5) +
+  stat_summary(fun.data = mean_se,
+               geom = "errorbar",
+               width = 0.15,
+               colour = "black",
+               linewidth = 1) +
+  scale_colour_manual(values = c("ancestral" = "blue",
+                                 "high" = "red")) +
+  scale_x_discrete(labels = c("ancestral" = "control",
+                              "high" = "high")) +
+  labs(x = "paternal temp",
+       y = "log_weight") +
+  theme_classic() +
+  theme(
+    axis.line = element_blank(),
+    panel.border = element_rect(colour = "black",
+                                fill = NA,
+                                linewidth = 1),
+    legend.position = "none")
+
+F_size_fig
+
+ggsave("Paternal_size_daughter.pdf", F_size_fig, width = 1.5, height = 4.5, units = "in")
+
+# count sample size 
+F_size%>%
+  group_by(dad_temp)  %>%
+  summarise(total_n = n(),
+            .groups = "drop")
+
+#######################
+### mum-by-dad temp ###
+#######################
+F_size_mumoff <- ggplot(F_size, aes(x = interaction (mum_temp, os_temp), y = log(weight))) +
+  geom_violin(colour = "black",
+              alpha = 0.6,
+              width = 0.5) +
+  geom_jitter(aes(colour = mum_temp),
+              width = 0.1,
+              alpha = 0.02,
+              size = 1.5) +
+  stat_summary(fun.data = mean_se,
+               geom = "errorbar",
+               width = 0.15,
+               colour = "black",
+               linewidth = 1) +
+  scale_colour_manual(values = c("ancestral" = "blue",
+                                 "high" = "red")) +
+                                 scale_x_discrete(labels = c("ancestral.ancestral" = "control",
+                            "ancestral.high" = "control",
+                            "high.ancestral" = "high",
+                            "high.high" = "high")) + labs(x = "mum-os_temp",
+       y = "log_weight") +
+  theme_classic() +
+  theme(
+    axis.line = element_blank(),
+    panel.border = element_rect(colour = "black",
+                                fill = NA,
+                                linewidth = 1),
+    legend.position = "none"
+  )
+
+F_size_mumoff
+
+# count sample size 
+F_size%>%
+  group_by(mum_temp, os_temp)  %>%
+  summarise(total_n = n(),
+            .groups = "drop") 
+
+ggsave("Maternal-offspring_size_daughter.pdf", F_size_mumoff, width = 2.8, height = 4.5, units = "in")
+```            
+            
+# Treatment effect on body weight (sons)
+```{r}
+# Full model: with all possible interactions
+size_male <- lmer(log (weight) ~ mum_temp * dad_temp * os_temp + os_age + (1 | mother), data = M_size) 
+summary (size_male)
+Anova (size_male, type = 3)
+
+# Reduced model: excluding the non-significant three-way interaction
+size_male_2 <- lmer(log(weight) ~ mum_temp*dad_temp + mum_temp*os_temp + dad_temp*os_temp + os_age + (1 | mother), data = M_size) 
+summary (size_male_2)
+Anova (size_male_2, type = 3)
+
+# Final model: excluding the non-significant two-way interactions
+size_male_3 <- lmer(log(weight) ~ mum_temp * os_temp + dad_temp + os_age + (1 | mother), data = M_size) 
+summary (size_male_3)
+Anova (size_male_3, type = 3)
+
+# pairwise analysis, given an interaction between mom * offspring temperature
+em3 <- emmeans(size_male_3, ~ mum_temp | os_temp)
+pairs(em3, adjust = "tukey")
+
+em4 <- emmeans(size_male_3, ~ os_temp | mum_temp)
+pairs(em4, adjust = "tukey")
+
+em5 <- emmeans(size_male_3, ~ mum_temp*os_temp)
+cld_em5 <- cld(em5,
+               adjust  = "tukey",
+               Letters = letters,
+               reversed = TRUE,     # "a" = highest mean
+               type    = "response")  # back-transform from log(weight)
+cld_em5
+```
+## Figure - body weight (sons)
+```{r}
+###################
+## Paternal temp ##
+###################
+
+M_size_fig <- ggplot(M_size, aes(x = dad_temp, y = log(weight))) +
+  geom_violin(colour = "black",
+              alpha = 0.6,
+              width = 0.5) +
+  geom_jitter(aes(colour = dad_temp),
+              width = 0.1,
+              alpha = 0.02,
+              size = 1.5) +
+  stat_summary(fun.data = mean_se,
+               geom = "errorbar",
+               width = 0.15,
+               colour = "black",
+               linewidth = 1) +
+  scale_colour_manual(values = c("ancestral" = "blue",
+                                 "high" = "red")) +
+  scale_x_discrete(labels = c("ancestral" = "control",
+                              "high" = "high")) +
+  labs(x = "paternal temp",
+       y = "log_weight") +
+  theme_classic() +
+  theme(
+    axis.line = element_blank(),
+    panel.border = element_rect(colour = "black",
+                                fill = NA,
+                                linewidth = 1),
+    legend.position = "none")
+
+M_size_fig
+
+ggsave("Paternal_size_son.pdf", M_size_fig, width = 1.5, height = 4.5, units = "in")
+
+# count sample size 
+M_size%>%
+  group_by(dad_temp)  %>%
+  summarise(total_n = n(),
+            .groups = "drop")
+
+#######################
+### mum-by-dad temp ###
+#######################
+M_size_mumoff <- ggplot(M_size, aes(x = interaction (mum_temp, os_temp), y = log(weight))) +
+  geom_violin(colour = "black",
+              alpha = 0.6,
+              width = 0.5) +
+  geom_jitter(aes(colour = mum_temp),
+              width = 0.1,
+              alpha = 0.02,
+              size = 1.5) +
+  stat_summary(fun.data = mean_se,
+               geom = "errorbar",
+               width = 0.15,
+               colour = "black",
+               linewidth = 1) +
+  scale_colour_manual(values = c("ancestral" = "blue",
+                                 "high" = "red")) +
+                                 scale_x_discrete(labels = c("ancestral.ancestral" = "control",
+                            "ancestral.high" = "control",
+                            "high.ancestral" = "high",
+                            "high.high" = "high")) + labs(x = "mum-os_temp",
+       y = "log_weight") +
+  theme_classic() +
+  theme(
+    axis.line = element_blank(),
+    panel.border = element_rect(colour = "black",
+                                fill = NA,
+                                linewidth = 1),
+    legend.position = "none"
+  )
+
+M_size_mumoff
+
+# count sample size 
+M_size%>%
+  group_by(mum_temp, os_temp)  %>%
+  summarise(total_n = n(),
+            .groups = "drop") 
+
+ggsave("Maternal-offspring_size_son.pdf", M_size_mumoff, width = 2.8, height = 4.5, units = "in")
+```            
+       
+# Dataset: PO activity
 ```{r}
 ## Read file
 po <- read.csv("raw_data.csv") %>%
-  clean_names() %>%     # change the variable names: convert to lowercase with underscores
+  clean_names() %>%   
   mutate(os_temp = factor(os_temp, levels = c("C", "H"), 
                           labels = c("ancestral", "high")),
          mum_temp = factor(mum_temp, levels = c("C", "H"),
@@ -71,35 +330,28 @@ ggplot(po_corrected, aes(sample = log_po_corrected)) +
 
 # female data
 female_po <- po_corrected [po_corrected$sex == "female", ]
+female_po <- female_po[rownames(female_po) != "637", ] ## removing outliner
 
 # male data
 male_po <- po_corrected [po_corrected$sex == "male", ]
 
 ```
-
-## Female analysis (PO activity)
+## Female analysis (PO activity - do not account for body size)
 ```{r}
 # Full model: with all possible interactions
-
-F_model_po_full <- lmer(log_po_corrected ~ mum_temp * dad_temp * os_temp + os_age + weight + (1 | mother),
-  data = female_po) # response variable is log(po activity) after standardize. random variable is mother (means family id)
+F_model_po_full <- lmer(log_po_corrected ~ mum_temp * dad_temp * os_temp + os_age + (1 | mother), data = female_po)
 
 summary (F_model_po_full)
 Anova(F_model_po_full, type = 3)
-resid_panel(F_model_po_full)
 
 # Reduced model: excluding the non-significant three-way interaction
-
-F_model_po_2 <- lmer(log_po_corrected ~ mum_temp * dad_temp + mum_temp * os_temp + dad_temp * os_temp + os_age + weight + (1 | mother),
-  data = female_po) # response variable is log(po activity) after standardize. random variable is mother (means family id)
+F_model_po_2 <- lmer(log_po_corrected ~ mum_temp * dad_temp + mum_temp * os_temp + dad_temp * os_temp + os_age + (1 | mother), data = female_po)
 
 summary (F_model_po_2)
 Anova(F_model_po_2, type = 3)
 
 # Final model: excluding the non-significant two-way interactions
-
-F_model_po_3 <- lmer(log_po_corrected ~ mum_temp + dad_temp + os_temp + os_age + weight + (1 | mother),
-  data = female_po) # response variable is log(po activity) after standardize. random variable is mother (means family id)
+F_model_po_3 <- lmer(log_po_corrected ~ mum_temp + dad_temp + os_temp + os_age + (1 | mother), data = female_po) 
 
 summary (F_model_po_3)
 Anova(F_model_po_3, type = 3)
@@ -107,23 +359,80 @@ Anova(F_model_po_3, type = 3)
 # model comparison
 anova (F_model_po_full, F_model_po_3, REML = FALSE)
 
-#### Additional model: mediating effect of temperature
+```
+## Female analysis (PO activity - account for body size)
+```{r}
+# Full model: with all possible interactions
+F_model_po_full <- lmer(log_po_corrected ~ mum_temp * dad_temp * os_temp + os_age + weight + (1 | mother), data = female_po) 
 
-## model including body weight
-F_model_po_4 <- lmer(log_po_corrected ~ os_temp + weight + (1 | mother), data = female_po) 
-summary (F_model_po_4)
-Anova(F_model_po_4, type = 3)
+summary (F_model_po_full)
+Anova(F_model_po_full, type = 3)
+resid_panel(F_model_po_full)
 
-## model excluding body weight
-F_model_po_5 <- lmer(log_po_corrected ~ os_temp + (1 | mother), data = female_po) 
-summary (F_model_po_5)
-Anova(F_model_po_5, type = 3)
+# Reduced model: excluding the non-significant three-way interaction
+F_model_po_2 <- lmer(log_po_corrected ~ mum_temp * dad_temp + mum_temp * os_temp + dad_temp * os_temp + os_age + weight + (1 | mother), data = female_po) 
+
+summary (F_model_po_2)
+Anova(F_model_po_2, type = 3)
+
+# Final model: excluding the non-significant two-way interactions
+F_model_po_3 <- lmer(log_po_corrected ~ mum_temp + dad_temp + os_temp + os_age + weight + (1 | mother), data = female_po) 
+
+summary (F_model_po_3)
+Anova(F_model_po_3, type = 3)
+
+# model comparison
+anova (F_model_po_full, F_model_po_3, REML = FALSE)
 
 ```
+
 ## Figure - Female PO activity 
 ```{r}
+#####################
+### paternal temp ###
+#####################
+
+F1P <- ggplot(female_po, aes(x = dad_temp, y = log_po_corrected)) +
+  geom_violin(colour = "black",
+              alpha = 0.6,
+              width = 0.5) +
+  geom_jitter(aes(colour = dad_temp),
+              width = 0.1,
+              alpha = 0.05,
+              size = 1.5) +
+  stat_summary(fun.data = mean_se,
+               geom = "errorbar",
+               width = 0.15,
+               colour = "black",
+               linewidth = 1) +
+  scale_colour_manual(values = c("ancestral" = "blue",
+                                 "high" = "red")) +
+  scale_x_discrete(labels = c("ancestral" = "control",
+                              "high" = "high")) +
+  labs(x = "father temp",
+       y = "PO_corrected") +
+  theme_classic() +
+  theme(
+    axis.line = element_blank(),
+    panel.border = element_rect(colour = "black",
+                                fill = NA,
+                                linewidth = 1),
+    legend.position = "none"
+  )
+
+F1P <- F1P + scale_y_continuous(limits = c(-4.2, 4),
+                   breaks = seq(-4, 4, 2))
+
+# count sample size                   
+female_po%>%
+  group_by(dad_temp)  %>%
+  summarise(total_n = n(),
+            .groups = "drop") 
+
+ggsave("paternal_PO_daughter.pdf", F1P, width = 2.42, height = 7.43, units = "in")
+
 ######################
-### offspring temp ### (Figure 2A)
+### offspring temp ###
 ######################
 
 F1 <- ggplot(female_po, aes(x = os_temp, y = log_po_corrected)) +
@@ -154,7 +463,7 @@ F1 <- ggplot(female_po, aes(x = os_temp, y = log_po_corrected)) +
     legend.position = "none"
   )
 
-F1 + scale_y_continuous(limits = c(-4.2, 4),
+F1 <- F1 + scale_y_continuous(limits = c(-4.2, 4),
                    breaks = seq(-4, 4, 2))
 
 # count sample size                   
@@ -163,10 +472,82 @@ female_po%>%
   summarise(total_n = n(),
             .groups = "drop") 
 
-#######################
-### mum-by-dad temp ### (Figure 3A)
-#######################
-F1.1 <- ggplot(female_po, aes(x = interaction (dad_temp, mum_temp), y = log_po_corrected)) +
+ggsave("Offspring_PO_daughter.pdf", F1, width = 2.42, height = 7.43, units = "in")
+```            
+## Male analysis (PO activity - DO NOT account for body size)
+```{r}
+# Full model: with all possible interactions
+M_model_po_full <- lmer(log_po_corrected ~ mum_temp * dad_temp * os_temp + os_age + (1 | mother), data = male_po) 
+
+summary (M_model_po_full)
+Anova(M_model_po_full, type = 3)
+resid_panel(M_model_po_full)
+
+# Reduced model: excluding the non-significant three-way interaction
+M_model_po_2 <- lmer(log_po_corrected ~ mum_temp * dad_temp + mum_temp * os_temp + dad_temp * os_temp + os_age + (1 | mother), data = male_po) 
+
+summary (M_model_po_2)
+Anova(M_model_po_2, type = 3)
+
+# Final model: excluding the non-significant two-way interactions
+M_model_po_3 <- lmer(log_po_corrected ~ mum_temp * dad_temp + dad_temp * os_temp + os_age + (1 | mother), data = male_po) 
+
+summary (M_model_po_3)
+Anova(M_model_po_3, type = 3)
+
+# model comparison
+anova (M_model_po_full, M_model_po_3, REML = FALSE)
+
+# pairwise analysis, given an interaction between dad * mum temperature and between dad*offspring temperature
+em1 <- emmeans(M_model_po_3, ~ dad_temp*mum_temp)
+pairs(em1, adjust = "tukey")
+summary(em1)
+
+em2 <- emmeans(M_model_po_3, ~ dad_temp*os_temp)
+pairs(em2, adjust = "tukey")
+summary(em2)
+```
+
+## Male analysis (PO activity - account for body size)
+```{r}
+# Full model: with all possible interactions
+M_model_po_full <- lmer(log_po_corrected ~ mum_temp * dad_temp * os_temp + os_age + weight + (1 | mother), data = male_po) 
+
+summary (M_model_po_full)
+Anova(M_model_po_full, type = 3)
+resid_panel(M_model_po_full)
+
+# Reduced model: excluding the non-significant three-way interaction
+M_model_po_2 <- lmer(log_po_corrected ~ mum_temp * dad_temp + mum_temp * os_temp + dad_temp * os_temp + os_age + weight + (1 | mother), data = male_po) 
+
+summary (M_model_po_2)
+Anova(M_model_po_2, type = 3)
+
+
+# Final model: excluding the non-significant two-way interactions
+M_model_po_3 <- lmer(log_po_corrected ~ mum_temp * dad_temp + os_temp + os_age + weight + (1 | mother), data = male_po) 
+
+summary (M_model_po_3)
+Anova(M_model_po_3, type = 3)
+
+# model comparison
+anova (M_model_po_full, M_model_po_3, REML = FALSE)
+
+# pairwise analysis, given an interaction between mom * dad temperature
+em1 <- emmeans(M_model_po_3, ~ mum_temp * dad_temp)
+
+pairs(em1, adjust = "tukey")
+summary(em1)
+
+```
+
+## Figure - Male PO activity 
+```{r}
+###################
+## paternal temp ##
+###################
+
+M1Fa <- ggplot(male_po, aes(x = dad_temp, y = log_po_corrected)) +
   geom_violin(colour = "black",
               alpha = 0.6,
               width = 0.5) +
@@ -181,10 +562,9 @@ F1.1 <- ggplot(female_po, aes(x = interaction (dad_temp, mum_temp), y = log_po_c
                linewidth = 1) +
   scale_colour_manual(values = c("ancestral" = "blue",
                                  "high" = "red")) +
-                                 scale_x_discrete(labels = c("ancestral.ancestral" = "control",
-                            "ancestral.high" = "control",
-                            "high.ancestral" = "high",
-                            "high.high" = "high")) + labs(x = "dad-mum_temp",
+  scale_x_discrete(labels = c("ancestral" = "control",
+                              "high" = "high")) +
+  labs(x = "father temp",
        y = "PO_corrected") +
   theme_classic() +
   theme(
@@ -194,73 +574,24 @@ F1.1 <- ggplot(female_po, aes(x = interaction (dad_temp, mum_temp), y = log_po_c
                                 linewidth = 1),
     legend.position = "none"
   )
+M1Fa
+M1F <- M1Fa + scale_y_continuous(limits = c(-4.2, 4),
+                   breaks = seq(-4, 4, 2))
 
-F1.1
-
-# count sample size                    
-female_po%>%
-  group_by(mum_temp, dad_temp)  %>%
+# count sample size 
+male_po%>%
+  group_by(dad_temp)  %>%
   summarise(total_n = n(),
-            .groups = "drop") 
+            .groups = "drop")
 
-```            
+ggsave("paternal_PO_son.pdf", M1F, width = 2.42, height = 7.43, units = "in")
 
-## Male analysis (PO activity)
-```{r}
-# Full model: with all possible interactions
 
-M_model_po_full <- lmer(log_po_corrected ~ mum_temp * dad_temp * os_temp + os_age + weight + (1 | mother),
-  data = male_po) # response variable is log(po activity) after standardize. random variable is mother (means family id)
-
-summary (M_model_po_full)
-Anova(M_model_po_full, type = 3)
-resid_panel(M_model_po_full)
-
-# Reduced model: excluding the non-significant three-way interaction
-
-M_model_po_2 <- lmer(log_po_corrected ~ mum_temp * dad_temp + mum_temp * os_temp + dad_temp * os_temp + os_age + weight + (1 | mother), data = male_po) # response variable is log(po activity) after standardize. random variable is mother (means family id)
-
-summary (M_model_po_2)
-Anova(M_model_po_2, type = 3)
-resid_panel(M_model_po_2)
-
-# Final model: excluding the non-significant two-way interactions
-
-M_model_po_3 <- lmer(log_po_corrected ~ mum_temp * dad_temp + os_temp + os_age + weight + (1 | mother), data = male_po) # response variable is log(po activity) after standardize. random variable is mother (means family id)
-
-summary (M_model_po_3)
-Anova(M_model_po_3, type = 3)
-resid_panel(M_model_po_3)
-
-# model comparison
-anova (M_model_po_full, M_model_po_3, REML = FALSE)
-
-# pairwise analysis, given an interaction between mom * dad temperature
-em1 <- emmeans(M_model_po_3, ~ mum_temp * dad_temp)
-
-pairs(em1, adjust = "tukey")
-summary(em1)
-
-#### Additional model: mediating effect of temperature
-
-## model including body weight
-M_model_po_4 <- lmer(log_po_corrected ~ os_temp + weight + (1 | mother), data = male_po)
-summary (M_model_po_4)
-Anova(M_model_po_4, type = 3)
-
-## model excluding body weight
-M_model_po_5 <- lmer(log_po_corrected ~ os_temp + (1 | mother), data = male_po)
-summary (M_model_po_5)
-Anova(M_model_po_5, type = 3)
-```
-
-## Figure - Male PO activity 
-```{r}
 ####################
-## Offspring temp ## (Figure 2A)
+## Offspring temp ##
 ####################
 
-M1 <- ggplot(male_po, aes(x = os_temp, y = log_po_corrected)) +
+M1OFFA <- ggplot(male_po, aes(x = os_temp, y = log_po_corrected)) +
   geom_violin(colour = "black",
               alpha = 0.6,
               width = 0.5) +
@@ -287,8 +618,10 @@ M1 <- ggplot(male_po, aes(x = os_temp, y = log_po_corrected)) +
                                 linewidth = 1),
     legend.position = "none"
   )
+M1OFFA
 
-M1 + scale_y_continuous(limits = c(-4.2, 4),
+
+M1OFF <- M1OFFA + scale_y_continuous(limits = c(-4.2, 4),
                    breaks = seq(-4, 4, 2))
 
 # count sample size 
@@ -297,61 +630,23 @@ male_po%>%
   summarise(total_n = n(),
             .groups = "drop")
 
-#######################
-### mum-by-dad temp ### Figure 3B
-#######################
-M1.1 <- ggplot(male_po, aes(x = interaction (dad_temp, mum_temp), y = log_po_corrected)) +
-  geom_violin(colour = "black",
-              alpha = 0.6,
-              width = 0.5) +
-  geom_jitter(aes(colour = dad_temp),
-              width = 0.1,
-              alpha = 0.05,
-              size = 1.5) +
-  stat_summary(fun.data = mean_se,
-               geom = "errorbar",
-               width = 0.15,
-               colour = "black",
-               linewidth = 1) +
-  scale_colour_manual(values = c("ancestral" = "blue",
-                                 "high" = "red")) +
-                                 scale_x_discrete(labels = c("ancestral.ancestral" = "control",
-                            "ancestral.high" = "control",
-                            "high.ancestral" = "high",
-                            "high.high" = "high")) + labs(x = "dad-mum_temp",
-       y = "PO_corrected") +
-  theme_classic() +
-  theme(
-    axis.line = element_blank(),
-    panel.border = element_rect(colour = "black",
-                                fill = NA,
-                                linewidth = 1),
-    legend.position = "none"
-  )
-
-M1.1
-
-# count sample size 
-male_po%>%
-  group_by(mum_temp, dad_temp)  %>%
-  summarise(total_n = n(),
-            .groups = "drop") 
+ggsave("Offspring_PO_son.pdf", M1OFF, width = 2.42, height = 7.43, units = "in")
 ```
 
-# effect of developmental temperature on body weight in both sexes
+## Additional analysis testing sex-by-developmental temperature interaction on PO activity
 ```{r}
-# temperature * sex interaction
-weight_sex <- lmer (log(weight) ~ sex * os_temp + (1|mother), data = po_corrected)
-summary (weight_sex)
-Anova (weight_sex, type = 3)
+## using combined dataset of both daughters and sons
+po_corrected <- po_corrected[rownames(po_corrected) != "1334", ] ## removing an outlier 
 
-# temperature + sex main effect
-weight_sex2 <- lmer (log(weight) ~ sex + os_temp + (1|mother), data = po_corrected)
-summary (weight_sex2)
-Anova (weight_sex2, type = 3)
+# model with three sex-by-treatment interaction
+sex_model <- lmer (log_po_corrected ~ dad_temp*sex + mum_temp*sex + os_temp*sex + os_age + (1|mother), data = po_corrected)
+summary (sex_model)
+Anova(sex_model, type = 3)
+
+
 ```
 
-## Lytic activity
+## Dataset: Lytic activity
 ```{r}
 ## Read file
 lytic <- read.csv("raw_data.csv") %>%
@@ -390,64 +685,115 @@ lytic_corrected <- lytic_clean %>%
 
 # female data
 female_ly <- lytic_corrected [lytic_corrected$sex == "female", ]
+female_ly <- female_ly[rownames(female_ly) != "639", ] ## removing outliner
 
 # male data
 male_ly <- lytic_corrected [lytic_corrected$sex == "male", ]
 
 ```
 
-## Female analysis (lytic)
+## Female analysis (lytic - DO NOT account for body size)
 ```{r}
 
 # Full model: with all possible interactions
-
-F_model_ly_full <- lmer(lytic_corrected ~ mum_temp * dad_temp * os_temp + os_age + weight + (1 | mother),
-  data = female_ly)
+F_model_ly_full <- lmer(lytic_corrected ~ mum_temp * dad_temp * os_temp + os_age + (1 | mother), data = female_ly)
 
 summary (F_model_ly_full)
 Anova(F_model_ly_full, type = 3)
 resid_panel(F_model_ly_full)
 
 # Reduced model: excluding the non-significant three-way interaction
-
-F_model_ly_2 <- lmer(lytic_corrected ~ mum_temp * dad_temp +  mum_temp * os_temp + dad_temp * os_temp + os_age + weight + (1 | mother),
-  data = female_ly)
+F_model_ly_2 <- lmer(lytic_corrected ~ mum_temp * dad_temp +  mum_temp * os_temp + dad_temp * os_temp + os_age + (1 | mother), data = female_ly)
 
 summary (F_model_ly_2)
 Anova(F_model_ly_2, type = 3)
-resid_panel(F_model_ly_2)
 
 # Final model: excluding the non-significant two-way interactions
-
-F_model_ly_3 <- lmer(lytic_corrected ~ mum_temp + dad_temp + os_temp + os_age + weight + (1 | mother),
-  data = female_ly)
+F_model_ly_3 <- lmer(lytic_corrected ~ mum_temp + dad_temp + os_temp + os_age  + (1 | mother), data = female_ly)
 
 summary (F_model_ly_3)
 Anova(F_model_ly_3, type = 3)
-resid_panel(F_model_ly_3)
 
 # model comparison
 anova (F_model_ly_full, F_model_ly_3, REML = FALSE)
 
-#### Additional model: mediating effect of temperature
-
-## model including body weight
-F_model_ly_4 <- lmer(lytic_corrected ~ os_temp + weight + (1 | mother), data = female_ly)
-summary (F_model_ly_4)
-Anova(F_model_ly_4, type = 3)
-
-## model excluding body weight
-F_model_ly_5 <- lmer(lytic_corrected ~ os_temp + (1 | mother), data = female_ly)
-summary (F_model_ly_5)
-Anova(F_model_ly_5, type = 3)
 ```
-## Figure - femaly lytic
+## Female analysis (lytic - account for body size)
 ```{r}
+
+# Full model: with all possible interactions
+F_model_ly_full <- lmer(lytic_corrected ~ mum_temp * dad_temp * os_temp + os_age + weight + (1 | mother), data = female_ly)
+
+summary (F_model_ly_full)
+Anova(F_model_ly_full, type = 3)
+resid_panel(F_model_ly_full)
+
+# Reduced model: excluding the non-significant three-way interaction
+F_model_ly_2 <- lmer(lytic_corrected ~ mum_temp * dad_temp +  mum_temp * os_temp + dad_temp * os_temp + os_age + weight + (1 | mother), data = female_ly)
+
+summary (F_model_ly_2)
+Anova(F_model_ly_2, type = 3)
+
+# Final model: excluding the non-significant two-way interactions
+F_model_ly_3 <- lmer(lytic_corrected ~ mum_temp + dad_temp + os_temp + os_age + weight + (1 | mother), data = female_ly)
+
+summary (F_model_ly_3)
+Anova(F_model_ly_3, type = 3)
+
+# model comparison
+anova (F_model_ly_full, F_model_ly_3, REML = FALSE)
+
+```
+## Figure - female lytic
+```{r}
+###################
+## maternal temp ##
+###################
+library(ggplot2)
+F2mum <- ggplot(female_ly, aes(x = mum_temp, y = lytic_corrected)) +
+  geom_violin(colour = "black",
+              alpha = 0.6,
+              width = 0.5) +
+  geom_jitter(aes(colour = mum_temp),
+              width = 0.1,
+              alpha = 0.05,
+              size = 1.5) +
+  stat_summary(fun.data = mean_se,
+               geom = "errorbar",
+               width = 0.15,
+               colour = "black",
+               linewidth = 1) +
+  scale_colour_manual(values = c("ancestral" = "blue",
+                                 "high" = "red")) +
+  scale_x_discrete(labels = c("ancestral" = "control",
+                              "high" = "high")) +
+  labs(x = "maternal temp",
+       y = "lytic_corrected") +
+  theme_classic() +
+  theme(
+    axis.line = element_blank(),
+    panel.border = element_rect(colour = "black",
+                                fill = NA,
+                                linewidth = 1),
+    legend.position = "none"
+  )
+  
+F2_mum <- F2mum + scale_y_continuous(limits = c(0.5, 1.6),
+                   breaks = seq(0.5, 1.6, 0.3))
+
+# count sample size
+female_ly%>%
+  group_by(mum_temp)  %>%
+  summarise(total_n = n(),
+            .groups = "drop")     
+
+ggsave("Maternal_lytic_daughter.pdf", F2_mum, width = 2.42, height = 7.43, units = "in")
+
 ####################
-## offspring temp ## (Figure 2B)
+## offspring temp ##
 ####################
 library(ggplot2)
-F2 <- ggplot(female_ly, aes(x = os_temp, y = lytic_corrected)) +
+F2off <- ggplot(female_ly, aes(x = os_temp, y = lytic_corrected)) +
   geom_violin(colour = "black",
               alpha = 0.6,
               width = 0.5) +
@@ -475,23 +821,24 @@ F2 <- ggplot(female_ly, aes(x = os_temp, y = lytic_corrected)) +
     legend.position = "none"
   )
 
-F2 + scale_y_continuous(limits = c(0.5, 1.5),
-                   breaks = seq(0.5, 1.5, 0.25))
+F2off
 
+F2off2 <- F2off + scale_y_continuous(limits = c(0.5, 1.6),
+                   breaks = seq(0.5, 1.6, 0.3))
+F2off2
 # count sample size
 female_ly%>%
   group_by(os_temp)  %>%
   summarise(total_n = n(),
             .groups = "drop")     
 
+ggsave("Offspring_lytic_daughter.pdf", F2off2, width = 2.42, height = 7.43, units = "in")
 ```
 
-## Male analysis (lytic)
+## Male analysis (lytic - DO NOT account for body size)
 ```{r}
 # Full model: with all possible interactions
-
-M_model_ly_full <- lmer(lytic_corrected ~ mum_temp * dad_temp * os_temp + os_age + weight + (1 | mother),
-  data = male_ly)
+M_model_ly_full <- lmer(lytic_corrected ~ mum_temp * dad_temp * os_temp + os_age + (1 | mother), data = male_ly)
 
 summary (M_model_ly_full)
 Anova(M_model_ly_full, type = 3)
@@ -499,46 +846,101 @@ resid_panel(M_model_ly_full)
 
 # Reduced model: excluding the non-significant three-way interaction
 
-M_model_ly_2 <- lmer(lytic_corrected ~ mum_temp * dad_temp +  mum_temp * os_temp + dad_temp * os_temp + os_age + weight + (1 | mother),
-  data = male_ly)
+M_model_ly_2 <- lmer(lytic_corrected ~ mum_temp * dad_temp +  mum_temp * os_temp + dad_temp * os_temp + os_age + (1 | mother), data = male_ly)
 
 summary (M_model_ly_2)
 Anova(M_model_ly_2, type = 3)
-resid_panel(M_model_ly_2)
 
 # Final model: excluding the non-significant two-way interactions
 
-M_model_ly_3 <- lmer(lytic_corrected ~ mum_temp + dad_temp + os_temp + os_age + weight + (1 | mother),
-  data = male_ly)
+M_model_ly_3 <- lmer(lytic_corrected ~ mum_temp + dad_temp + os_temp + os_age + (1 | mother), data = male_ly)
 
 summary (M_model_ly_3)
 Anova(M_model_ly_3, type = 3)
-resid_panel(M_model_ly_3)
 
 # model comparison
 anova (M_model_ly_full, M_model_ly_3, REML = FALSE)
-
-#### Additional model: mediating effect of temperature
-
-## model including body weight
-M_model_ly_4 <- lmer(lytic_corrected ~ os_temp + weight + (1 | mother), data = male_ly)
-summary (M_model_ly_4)
-Anova(M_model_ly_4, type = 3)
-
-## model excluding body weight
-M_model_ly_5 <- lmer(lytic_corrected ~ os_temp + (1 | mother), data = male_ly)
-summary (M_model_ly_5)
-Anova(M_model_ly_5, type = 3)
 ```
+## Male analysis (lytic - account for body size)
+```{r}
+# Full model: with all possible interactions
+M_model_ly_full <- lmer(lytic_corrected ~ mum_temp * dad_temp * os_temp + os_age + weight + (1 | mother), data = male_ly)
 
+summary (M_model_ly_full)
+Anova(M_model_ly_full, type = 3)
+resid_panel(M_model_ly_full)
+
+# Reduced model: excluding the non-significant three-way interaction
+
+M_model_ly_2 <- lmer(lytic_corrected ~ mum_temp * dad_temp +  mum_temp * os_temp + dad_temp * os_temp + os_age + weight + (1 | mother), data = male_ly)
+
+summary (M_model_ly_2)
+Anova(M_model_ly_2, type = 3)
+
+# Final model: excluding the non-significant two-way interactions
+
+M_model_ly_3 <- lmer(lytic_corrected ~ mum_temp + dad_temp + os_temp + os_age + weight + (1 | mother), data = male_ly)
+
+summary (M_model_ly_3)
+Anova(M_model_ly_3, type = 3)
+
+# model comparison
+anova (M_model_ly_full, M_model_ly_3, REML = FALSE)
+```
 ## Figure - male lytic
 ```{r}
 ###########################
-## offspring temperature ## Figure 2B
+## maternal temperature ##
 ###########################
 
 library(ggplot2)
-M2 <- ggplot(male_ly, aes(x = os_temp, y = lytic_corrected)) +
+M2mum <- ggplot(male_ly, aes(x = mum_temp, y = lytic_corrected)) +
+  geom_violin(colour = "black",
+              alpha = 0.6,
+              width = 0.5) +
+  geom_jitter(aes(colour = mum_temp),
+              width = 0.1,
+              alpha = 0.05,
+              size = 1.5) +
+  stat_summary(fun.data = mean_se,
+               geom = "errorbar",
+               width = 0.15,
+               colour = "black",
+               linewidth = 1) +
+  scale_colour_manual(values = c("ancestral" = "blue",
+                                 "high" = "red")) +
+  scale_x_discrete(labels = c("ancestral" = "control",
+                              "high" = "high")) +
+  labs(x = "maternal temp",
+       y = "lytic_corrected") +
+  theme_classic() +
+  theme(
+    axis.line = element_blank(),
+    panel.border = element_rect(colour = "black",
+                                fill = NA,
+                                linewidth = 1),
+    legend.position = "none"
+  )
+
+M2mum
+M2_mum <- M2mum + scale_y_continuous(limits = c(0.5, 1.6),
+                   breaks = seq(0.5, 1.6, 0.3))
+
+# count sample size 
+male_ly%>%
+  group_by(mum_temp)  %>%
+  summarise(total_n = n(),
+            .groups = "drop")      
+
+ggsave("Maternal_lytic_son.pdf", M2_mum, width = 2.42, height = 7.43, units = "in")
+
+
+###########################
+## offspring temperature ##
+###########################
+
+library(ggplot2)
+M2off <- ggplot(male_ly, aes(x = os_temp, y = lytic_corrected)) +
   geom_violin(colour = "black",
               alpha = 0.6,
               width = 0.5) +
@@ -565,248 +967,142 @@ M2 <- ggplot(male_ly, aes(x = os_temp, y = lytic_corrected)) +
                                 linewidth = 1),
     legend.position = "none"
   )
-M2 + scale_y_continuous(limits = c(0.5, 1.5),
-                   breaks = seq(0.5, 1.5, 0.25))
 
+M2off
+
+
+M2off1 <- M2off + scale_y_continuous(limits = c(0.5, 1.6),
+                   breaks = seq(0.5, 1.6, 0.3))
+M2off1
 # count sample size 
 male_ly%>%
   group_by(os_temp)  %>%
   summarise(total_n = n(),
             .groups = "drop")      
 
+ggsave("Offspring_lytic_son.pdf", M2off1, width = 2.42, height = 7.43, units = "in")
+
+```
+
+## Additional analysis testing sex-by-developmental temperature interaction on lytic activity
+```{r}
+## using combined dataset that included both daughters and sons
+lytic_corrected <- lytic_corrected[rownames(lytic_corrected) != "1339", ] ## removing outlier
+
+# model with all three sex-by-treatment two-way interactions
+sex_model <- lmer (lytic_corrected ~ dad_temp*sex + mum_temp*sex + os_temp*sex + os_age + (1|mother), data = lytic_corrected)
+summary (sex_model)
+Anova(sex_model, type = 3)
+
 ```
 
 # effect size (cohens'd)
+## creating a helper function to calculate effect size ##
+
 ```{r}
-library(dplyr)
-library(effectsize)
+# Compare the effect size of one fixed factor between daughters and sons
+#   f_data, m_data : female and male datasets
+#   factor         : fixed factor, e.g. "dad_temp"
+#   response       : response as written in the formula, e.g. "log(weight)"
+#   subset         : optional filter, e.g. quote(os_temp == "C")
+sex_d_contrast <- function(f_data, m_data, factor,
+                           response = "log(weight)", subset = NULL) {
+  if (!is.null(subset)) {
+    f_data <- f_data[which(eval(parse(text = subset), f_data)), ]
+    m_data <- m_data[which(eval(parse(text = subset), m_data)), ]}
 
-####################################
-### offspring temp _ PO activity ###
-####################################
+   form <- as.formula(paste(response, "~", factor))
 
-# Cohen's d
-f_eff_po <- cohens_d(log_po_corrected ~ os_temp, data = female_po)
-m_eff_po <- cohens_d(log_po_corrected ~ os_temp, data = male_po)
+  # calculated Cohen's d
+  f_eff <- effectsize::cohens_d(form, data = f_data)
+  m_eff <- effectsize::cohens_d(form, data = m_data)
 
-f_eff_po
-m_eff_po
+  # Extract d value
+  d_f <- f_eff$Cohens_d[1]
+  d_m <- m_eff$Cohens_d[1]
 
-# Extract d values
-d_f_po <- f_eff_po$Cohens_d[1]
-d_m_po <- m_eff_po$Cohens_d[1]
+  # Sample sizes per level of the factor
+  n_per_group <- function(dat) {
+    y <- eval(parse(text = response), dat)
+    as.numeric(tapply(!is.na(y), dat[[factor]], sum))
+  }
+  f_n <- n_per_group(f_data)
+  m_n <- n_per_group(m_data)
 
-# Sample sizes per os_temp group
-f_n_po <- female_po %>%
-  group_by(os_temp) %>%
-  summarise(n = sum(!is.na(log_po_corrected))) %>%
-  pull(n)
+  f_n1 <- f_n[1]; f_n2 <- f_n[2]
+  m_n1 <- m_n[1]; m_n2 <- m_n[2]
 
-m_n_po <- male_po %>%
-  group_by(os_temp) %>%
-  summarise(n = sum(!is.na(log_po_corrected))) %>%
-  pull(n)
+  # Standard error of Cohen's d
+  SE_f <- sqrt((f_n1 + f_n2) / (f_n1 * f_n2) + (d_f^2 / (2 * (f_n1 + f_n2 - 2))))
+  SE_m <- sqrt((m_n1 + m_n2) / (m_n1 * m_n2) + (d_m^2 / (2 * (m_n1 + m_n2 - 2))))
 
-# Assign group sizes
-f_n1_po <- f_n_po[1]
-f_n2_po <- f_n_po[2]
+  # Difference between effect sizes
+  contrast    <- d_f - d_m
+  SE_contrast <- sqrt(SE_f^2 + SE_m^2)
+  t_value     <- contrast / SE_contrast
 
-m_n1_po <- m_n_po[1]
-m_n2_po <- m_n_po[2]
+  # Welch-style df
+  df_f <- f_n1 + f_n2 - 2
+  df_m <- m_n1 + m_n2 - 2
+  df_welch <- (SE_f^2 + SE_m^2)^2 / ((SE_f^4 / df_f) + (SE_m^4 / df_m))
 
-# Standard error of Cohen's d
-SE_f_po <- sqrt((f_n1_po + f_n2_po) / (f_n1_po * f_n2_po) + (d_f_po^2 / (2 * (f_n1_po + f_n2_po - 2))))
-SE_m_po <- sqrt((m_n1_po + m_n2_po) / (m_n1_po * m_n2_po) + (d_m_po^2 / (2 * (m_n1_po + m_n2_po - 2))))
+  # Welch test p-value
+  p_value <- 2 * pt(-abs(t_value), df_welch)
 
-# Contrast between effect sizes
-contrast_po <- d_f_po - d_m_po
+  # CIs for each sex and for the difference in d
+  f_ci <- c(f_eff$CI_low[1], f_eff$CI_high[1])
+  m_ci <- c(m_eff$CI_low[1], m_eff$CI_high[1])
+  contrast_ci <- contrast + c(-1, 1) * qt(0.975, df_welch) * SE_contrast
 
-# SE of contrast
-SE_contrast_po <- sqrt(SE_f_po^2 + SE_m_po^2)
-
-# t statistic
-t_value_po <- contrast_po / SE_contrast_po
-
-# Welch-style df
-df_f_po <- f_n1_po + f_n2_po - 2
-df_m_po <- m_n1_po + m_n2_po - 2
-
-df_welch_po <- (SE_f_po^2 + SE_m_po^2)^2 /
-  ((SE_f_po^4 / df_f_po) + (SE_m_po^4 / df_m_po))
-
-# p-value
-p_value_po <- 2 * pt(-abs(t_value_po), df_welch_po)
-
-# output
-c(
-  female_d = d_f_po,
-  male_d = d_m_po,
-  contrast = contrast_po,
-  SE_contrast = SE_contrast_po,
-  t_value = t_value_po,
-  df = df_welch_po,
-  p_value = p_value_po
-)
-
-# CIs for each sex (from effectsize::cohens_d)
-f_ci_po <- c(f_eff_po$CI_low[1], f_eff_po$CI_high[1])
-m_ci_po <- c(m_eff_po$CI_low[1], m_eff_po$CI_high[1])
-
-# 95% CI for the difference in d
-contrast_ci_po <- contrast_po + c(-1, 1) * qt(0.975, df_welch_po) * SE_contrast_po
-
-round(c(
-  female_d = d_f_po,  f_CI_low = f_ci_po[1], f_CI_high = f_ci_po[2],
-  male_d   = d_m_po,  m_CI_low = m_ci_po[1], m_CI_high = m_ci_po[2],
-  contrast = contrast_po, contrast_CI_low = contrast_ci_po[1], contrast_CI_high = contrast_ci_po[2],
-  SE_contrast = SE_contrast_po, t_value = t_value_po, df = df_welch_po
-), 2)
-signif(p_value_po, 3)
-
-#######################################
-### offspring temp _ lytic activity ###
-#######################################
-
-# Cohen's d
-f_eff_ly <- cohens_d(lytic_corrected ~ os_temp, data = female_ly)
-m_eff_ly <- cohens_d(lytic_corrected ~ os_temp, data = male_ly)
-
-f_eff_ly
-m_eff_ly
-# Extract d values
-d_f_ly <- f_eff_ly$Cohens_d[1]
-d_m_ly <- m_eff_ly$Cohens_d[1]
-
-# Sample sizes per os_temp group
-f_n_ly <- female_ly %>%
-  group_by(os_temp) %>%
-  summarise(n = sum(!is.na(lytic_corrected))) %>%
-  pull(n)
-
-m_n_ly <- male_ly %>%
-  group_by(os_temp) %>%
-  summarise(n = sum(!is.na(lytic_corrected))) %>%
-  pull(n)
-
-# Assign group sizes
-f_n1_ly <- f_n_ly[1]
-f_n2_ly <- f_n_ly[2]
-
-m_n1_ly <- m_n_ly[1]
-m_n2_ly <- m_n_ly[2]
-
-# Standard error of Cohen's d
-SE_f_ly <- sqrt((f_n1_ly + f_n2_ly) / (f_n1_ly * f_n2_ly) + (d_f_ly^2 / (2 * (f_n1_ly + f_n2_ly - 2))))
-SE_m_ly <- sqrt((m_n1_ly + m_n2_ly) / (m_n1_ly * m_n2_ly) + (d_m_ly^2 / (2 * (m_n1_ly + m_n2_ly - 2))))
-
-# Contrast between effect sizes
-contrast_ly <- d_f_ly - d_m_ly
-
-# SE of contrast
-SE_contrast_ly <- sqrt(SE_f_ly^2 + SE_m_ly^2)
-
-# t statistic
-t_value_ly <- contrast_ly / SE_contrast_ly
-
-# Welch-style df
-df_f_ly <- f_n1_ly + f_n2_ly - 2
-df_m_ly <- m_n1_ly + m_n2_ly - 2
-
-df_welch_ly <- (SE_f_ly^2 + SE_m_ly^2)^2 /
-  ((SE_f_ly^4 / df_f_ly) + (SE_m_ly^4 / df_m_ly))
-
-# p-value
-p_value_ly <- 2 * pt(-abs(t_value_ly), df_welch_ly)
-
-# output
-c(
-  female_d = d_f_ly,
-  male_d = d_m_ly,
-  female_n = f_n_ly,
-  male_n = m_n_ly,
-  contrast = contrast_ly,
-  SE_contrast = SE_contrast_ly,
-  t_value = t_value_ly,
-  df = df_welch_ly,
-  p_value = p_value_ly
-)
-
+  # Output: one row, so several comparisons can be stacked with bind_rows()
+  data.frame(
+    factor   = factor,
+    subset   = if (is.null(subset)) "all" else subset,
+    female_d = round(d_f, 2), f_CI_low = round(f_ci[1], 2), f_CI_high = round(f_ci[2], 2),
+    male_d   = round(d_m, 2), m_CI_low = round(m_ci[1], 2), m_CI_high = round(m_ci[2], 2),
+    contrast = round(contrast, 2),
+    contrast_CI_low = round(contrast_ci[1], 2), contrast_CI_high = round(contrast_ci[2], 2),
+    SE_contrast = round(SE_contrast, 2), t_value = round(t_value, 2),
+    df = round(df_welch, 2), p_value = signif(p_value, 3))}
 ```
 
-## Figure - effect size
+################################
+### effect size: body weight ###
+################################
 ```{r}
-EFF=read.table(file="effect_size.csv",header = TRUE,sep=",")
-EFF$sex<-factor(EFF$sex, levels=c("female","male"))
+# (1) Paternal temperature
+sex_d_contrast(F_size, M_size, factor = "dad_temp", response = "log(weight)")
 
-########################
-## offspring temp -PO ## Figure 2A
-########################
-off_temp_PO <- ggplot(EFF, aes(x = sex, y = PO_off, ymin = PO_off_low, ymax = PO_off_high,fill = sex, shape=sex))+ geom_pointrange(linewidth = 1 ,size=1,stroke=1,color="black")+scale_fill_manual(values = alpha(c("black", "white")))+scale_shape_manual(values = c(21,21))
-off_temp_PO
+# (2) Maternal temperature at the control offspring temp
+sex_d_contrast(F_size, M_size, factor = "mum_temp", response = "log(weight)", subset = "os_temp == 'ancestral'")
 
-off_temp_PO +scale_y_continuous(position = "right",breaks=seq(-0.6, 0.6, 0.3),limits=c(-0.6,0.6))+scale_x_discrete(labels = NULL)+labs(x="", y="")+theme_test()+theme(text = element_text(size=),axis.text.y = element_text(size = 0),legend.position="none",axis.ticks.x = element_blank(),panel.border = element_rect(colour = "black",
-                                fill = NA,
-                                linewidth = 1.5))
-
-###########################
-## offspring temp -lytic ## Figure 2B
-###########################
-off_temp_ly <- ggplot(EFF, aes(x = sex, y = ly_off, ymin = ly_off_low, ymax = ly_off_high,fill = sex, shape=sex))+ geom_pointrange(linewidth = 1 ,size=1,stroke=1,color="black")+scale_fill_manual(values = alpha(c("black", "white")))+scale_shape_manual(values = c(21,21))
-off_temp_ly
-
-off_temp_ly  +scale_y_continuous(position = "right",breaks=seq(-0.6, 0.6, 0.3),limits=c(-0.6,0.6))+scale_x_discrete(labels = NULL)+labs(x="", y="")+theme_test()+theme(text = element_text(size=),axis.text.y = element_text(size = 0),legend.position="none",axis.ticks.x = element_blank(),panel.border = element_rect(colour = "black",
-                                fill = NA,
-                                linewidth = 1.5))
-
+# (3) Offspring temperature
+sex_d_contrast(F_size, M_size, factor = "os_temp", response = "log(weight)")
 ```
 
-## Figure - body weight vs immune activity
+################################
+### effect size: PO activity ###
+################################
 ```{r}
-# Sex colours (kept different from your blue/red temperature colours)
-sex_cols <- c("female" = "red", "male" = "blue")
+# (1) Paternal temperature
+sex_d_contrast(female_po, male_po, factor = "dad_temp", response = "log_po_corrected")
 
-# Shared styling to match your other figures
-weight_theme <- theme_classic() +
-  theme(
-    axis.line = element_blank(),
-    panel.border = element_rect(colour = "black",
-                                fill = NA,
-                                linewidth = 1)
-  )
+# (2) Maternal temperature
+sex_d_contrast(female_po, male_po, factor = "mum_temp", response = "log_po_corrected")
 
-####################
-## PO activity    ##
-####################
-W1 <- ggplot(po_corrected, aes(x = weight, y = log_po_corrected,
-                               colour = sex, fill = sex)) +
-  geom_point(shape = 21, colour = "grey30", stroke = 0.3,
-             size = 1.8) +                                  # black outline on dots only
-  geom_smooth(method = "lm", formula = y ~ x, se = TRUE,
-              linewidth = 1, alpha = 0.2) +                 # line keeps sex colour
-  scale_colour_manual(values = sex_cols) +                  # line colours
-  scale_fill_manual(values = alpha(sex_cols, 0.6)) +        # dot + ribbon fill
-  labs(x = "body weight (mg)",
-       y = "PO activitiy\n(log-transformed)",
-       colour = "sex", fill = "sex") +
-  weight_theme
+# (3) Offspring temperature
+sex_d_contrast(female_po, male_po, factor = "os_temp", response = "log_po_corrected")
+```
+###################################
+### effect size: lytic activity ###
+###################################
+```{r}
+# (1) Paternal temperature
+sex_d_contrast(female_ly, male_ly, factor = "dad_temp", response = "lytic_corrected")
 
-W1 + theme(legend.position = "none")
+# (2) Maternal temperature
+sex_d_contrast(female_ly, male_ly, factor = "mum_temp", response = "lytic_corrected")
 
-####################
-## Lytic activity ##
-####################
-W2 <- ggplot(lytic_corrected, aes(x = weight, y = lytic_corrected,
-                                  colour = sex, fill = sex)) +
-  geom_point(shape = 21, colour = "black", stroke = 0.3,
-             size = 1.5) +
-  geom_smooth(method = "lm", formula = y ~ x, se = TRUE,
-              linewidth = 1, alpha = 0.2) +
-  scale_colour_manual(values = sex_cols) +
-  scale_fill_manual(values = alpha(sex_cols, 0.4)) +
-  labs(x = "body weight (mg)",
-       y = "lytic activity",
-       colour = "sex", fill = "sex") +
-  weight_theme
-
-W2
+# (3) Offspring temperature
+sex_d_contrast(female_ly, male_ly, factor = "os_temp", response = "lytic_corrected")
 ```
